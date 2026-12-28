@@ -632,12 +632,15 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
     const BOOL isH18Pro = strcmp(machine, "iPhone18,1") == 0 ||
                           strcmp(machine, "iPhone18,2") == 0;
     const BOOL isAir = strcmp(machine, "iPhone18,4") == 0;
-    if (!isH18Pro && !isAir) return NO;
+    const BOOL isStd = strcmp(machine, "iPhone18,3") == 0;
+    if (!isH18Pro && !isAir && !isStd) return NO;
     memset(layout, 0, sizeof(*layout));
-    // Exact 24B156 layout: iPhone18,1/iPhone18,2 share one allproc address;
-    // iPhone Air (iPhone18,4, d23) has its own.
+    // Exact 24B156 layout: iPhone18,1/iPhone18,2 share one allproc address,
+    // iPhone Air (iPhone18,4, d23) and iPhone 17 (iPhone18,3, v57) each have
+    // their own.
     layout->allproc = isAir ? 0xfffffe000b854940ULL
-                            : 0xfffffe000b7f4940ULL;
+                            : (isStd ? 0xfffffe000b868940ULL
+                                     : 0xfffffe000b7f4940ULL);
     layout->procPidOffset = 0x60;
     layout->procROOffset = 0x18;
     layout->procROCredOffset = 0x30;

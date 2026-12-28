@@ -22,6 +22,18 @@
 #import <string.h>
 #import <unistd.h>
 
+// Xcode 26 SDK 兼容垫片（只在 iOS 26 SDK 下生效，Xcode 27 / iOS 27 SDK 不受影响）。
+// iOS 27 的内核精简了 vm_statistics64，去掉了 MTE tag-storage 字段：host_statistics64
+// 在 24B156 上期望 0x1a0 字节 / 0x68 words。而 iOS 26 SDK 的头文件仍带这些字段，
+// sizeof(vm_statistics64_data_t) 与下面的 _Static_assert 直接对不上，编译即失败。
+// 这里按内核真实布局固定大小与 COUNT，仅用于缓冲区分配，不改变任何读写逻辑。
+#if __IPHONE_OS_VERSION_MAX_ALLOWED < 270000
+typedef struct { uint32_t words[0x68]; } krw_vm_statistics64_t;
+#define vm_statistics64_data_t krw_vm_statistics64_t
+#undef HOST_VM_INFO64_COUNT
+#define HOST_VM_INFO64_COUNT ((mach_msg_type_number_t)0x68)
+#endif
+
 static NSString *const KRWErrorDomain = @"com.0xjohnny.krw";
 
 static const uint64_t kScratchChildAOffset = 0x800ULL;

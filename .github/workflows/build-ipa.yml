@@ -1,0 +1,96 @@
+name: Build unsigned IPA
+
+# 编译需要 iOS 27 SDK。两条可用路线：
+#  * xcode-27：macOS 27 + Xcode 27（首选，SDK 27，无需任何兼容处理）
+#  * macos-26：macOS 26 + Xcode 26.6（备选，靠 sources/krw/krw.m 里的 SDK 垫片编译）
+# 两者都是 GitHub 托管的 arm64 机器，本地不需要 Mac。
+# 产物是未签名 .ipa，需要用自己的 Apple ID 在本地重签（Sideloadly / 爱思助手 / AltStore）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "runner 标签：xcode-27 或 macos-26"
+        required: false
+        default: macos-26
+        type: string
+      configuration:
+        description: "构建配置"
+        required: false
+        default: Release
+        type: choice
+        options: [Release, Debug]
+  push:
+    tags:
+      - "build-*"
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          BEST=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -1)
+          echo "选用: $BEST"
+          sudo xcode-select -s "$BEST/Contents/Developer"
+          xcodebuild -version
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $SDK"
+          MAJOR=${SDK%%.*}
+          if [ "$MAJOR" -lt 27 ]; then
+            echo "SDK < 27，部署目标降到 26.0，并启用 krw.m 里的 iOS 26 SDK 垫片"
+            echo "IPHONEOS_DEPLOYMENT_TARGET=26.0" >> "$GITHUB_ENV"
+          else
+            echo "IPHONEOS_DEPLOYMENT_TARGET=27.0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Fluidity.xcodeproj \
+            -target Fluidity \
+            -configuration "${{ inputs.configuration || 'Release' }}" \
+            -sdk iphoneos \
+            IPHONEOS_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
+            build 2>&1 | tee build.log | tail -n 80
+
+      - name: Package into Payload/*.ipa
+        run: |
+          set -euo pipefail
+          APP="build/Release-iphoneos/Fluidity.app"
+          test -d "$APP" || { echo "::error::找不到 Fluidity.app，编译失败"; exit 1; }
+          lipo -info "$APP/Fluidity"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist" || true
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry Fluidity-unsigned.ipa Payload
+          shasum -a 256 Fluidity-unsigned.ipa | tee ipa.sha256
+          ls -lh Fluidity-unsigned.ipa
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fluidity-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fluidity-unsigned-ipa
+          path: |
+            Fluidity-unsigned.ipa
+            ipa.sha256
+          if-no-files-found: error
